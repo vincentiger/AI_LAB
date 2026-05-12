@@ -5,7 +5,7 @@
       <div>
         <div class="text-lg sm:text-xl font-bold">應收帳款維護作業</div>
         <div class="text-xs sm:text-sm text-gray-500">
-          入口頁：先看所有未付清（預設 5 年內） → 選客戶/收款 → 進入沖帳
+          入口頁：先看所有未付清（預設 5 年內）並維護收款資料
         </div>
       </div>
 
@@ -132,7 +132,7 @@
       </div>
     </el-card>
 
-    <!-- 收款清單（供選一筆收款進沖帳） -->
+    <!-- 收款清單 -->
     <el-card shadow="never">
       <div class="flex items-center justify-between gap-2 mb-2">
         <div class="font-semibold">收款清單（尚未分攤）</div>
@@ -181,18 +181,6 @@
           <el-table-column prop="receipt_amount" label="收款金額" width="120" align="right" />
           <el-table-column prop="applied_amount" label="已分攤" width="120" align="right" />
           <el-table-column prop="unapplied_amount" label="未分攤" width="120" align="right" />
-        <el-table-column label="操作" width="140">
-          <template #default="{ row }">
-            <el-button
-              type="primary"
-              size="small"
-              :disabled="!row?.receipt_id"
-              @click="goApply(row)"
-            >
-              進入沖帳
-            </el-button>
-          </template>
-        </el-table-column>
       </el-table>
 
       <el-empty
@@ -201,7 +189,7 @@
       />
 
       <div class="text-xs text-gray-500 mt-2">
-        * 使用者不用記收款編號，只要在這裡選到正確收款，按「進入沖帳」即可。
+        * 目前此客戶端僅提供收款查詢與維護，未啟用沖帳功能。
       </div>
     </el-card>
      <el-dialog v-model="addReceiptDialog" title="新增收款" width="420px">

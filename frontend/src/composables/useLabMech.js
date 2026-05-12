@@ -102,6 +102,7 @@ function buildInitialState() {
       tester: '',
       reviewer: '',
       remarks: '',
+      mech_images: [],
     },
 
     core_hardness: {
@@ -418,6 +419,7 @@ export function useLabMech() {
       tester: '',
       reviewer: '',
       remarks: template.remarks || '',
+      mech_images: [],
     })
 
     for (const section of testSections.value) {
@@ -760,6 +762,7 @@ export function useLabMech() {
         tester: report.tester || '',
         reviewer: report.reviewer || '',
         remarks: report.remarks || '',
+        mech_images: Array.isArray(report.mech_images) ? report.mech_images : [],
       })
 
       for (const item of (report.items || [])) {

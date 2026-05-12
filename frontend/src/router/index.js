@@ -50,8 +50,7 @@ const routes = [
   {
     path: '/ar_apply',
     name: 'ar_apply',
-    component: () => import('@/views/ArApplyView.vue'),
-    meta: { title: '應收帳款沖帳' },
+    redirect: '/ar_manage',
   },
 
   {
@@ -90,15 +89,63 @@ const routes = [
     component: () => import('@/views/lab.vue'),
   },
   {
+    path: '/lab/view',
+    name: 'lab_view',
+    component: () => import('@/views/lab_view.vue'),
+    meta: { title: '委託單查詢' },
+  },
+  {
+    path: '/lab/quote/manage',
+    name: 'lab_quote_manage',
+    component: () => import('@/views/lab_quote_manage.vue'),
+    meta: { title: '委託單報價維護' },
+  },
+  {
     path: '/lab/qet',
     name: 'lab_qet',
     component: () => import('@/views/inspectValues.vue')
+  },
+  {
+    path: '/lab/qet/judge',
+    name: 'lab_qet_judge',
+    component: () => import('@/views/lab_qet_judge.vue'),
+    meta: { title: '尺寸判定作業' },
+  },
+  {
+    path: '/lab/qet/manage',
+    name: 'lab_qet_manage',
+    component: () => import('@/views/lab_qet_manage.vue'),
+    meta: { title: '尺寸表單查修' },
+  },
+  {
+    path: '/lab/qet/results',
+    name: 'lab_qet_results',
+    component: () => import('@/views/lab_qet_results.vue'),
+    meta: { title: '尺寸判定結果' },
   },
   {
     path: '/lab/mech',
     name: 'lab_mech',
     component: LabMech,
     meta: { title: '機械性質試驗紀錄表' },
+  },
+  {
+    path: '/lab/mech/judge',
+    name: 'lab_mech_judge',
+    component: () => import('@/views/lab_mech_judge.vue'),
+    meta: { title: '機械判定作業' },
+  },
+  {
+    path: '/lab/mech/results',
+    name: 'lab_mech_results',
+    component: () => import('@/views/lab_mech_results.vue'),
+    meta: { title: '機械判定結果' },
+  },
+  {
+    path: '/lab/mech/manage',
+    name: 'lab_mech_manage',
+    component: () => import('@/views/lab_mech_manage.vue'),
+    meta: { title: '機械報告查修' },
   },
   // ✅ 一定要最後：未知路由導回 /login（避免子路徑下白頁/錯頁）
   { path: '/:pathMatch(.*)*', redirect: '/login' },

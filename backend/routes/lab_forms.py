@@ -657,6 +657,74 @@ def _get_next_lab_no(cur):
     return row[0] if row else None
 
 
+def _find_instance_by_lab_no(cur, lab_no: str):
+    lab_no = (lab_no or "").strip()
+    if not lab_no:
+        return None
+
+    has_lab_no = _has_col(cur, "dbo.myInstance", "lab_no")
+    has_updated = _has_col(cur, "dbo.myInstance", "updated_at")
+
+    if has_lab_no and has_updated:
+        cur.execute(
+            """
+            SELECT TOP 1 form_id, template_id, values_json, created_at, updated_at
+            FROM dbo.myInstance
+            WHERE lab_no=?
+            ORDER BY updated_at DESC, created_at DESC
+            """,
+            (lab_no,),
+        )
+        return cur.fetchone()
+
+    if has_lab_no:
+        cur.execute(
+            """
+            SELECT TOP 1 form_id, template_id, values_json, created_at
+            FROM dbo.myInstance
+            WHERE lab_no=?
+            ORDER BY created_at DESC
+            """,
+            (lab_no,),
+        )
+        return cur.fetchone()
+
+    cur.execute(
+        """
+        SELECT form_id, template_id, values_json, created_at
+        FROM dbo.myInstance
+        ORDER BY created_at DESC
+        """
+    )
+    rows = cur.fetchall()
+    for row in rows:
+        try:
+            values = json.loads(row[2] or "{}")
+        except Exception:
+            values = {}
+        if (values.get("lab_no") or "").strip() == lab_no:
+            return row
+
+    return None
+
+
+def _norm_text(value: Any) -> str:
+    return str(value or "").strip().lower()
+
+
+def _search_instance_match(values: Dict[str, Any], part_no: str, drawing_no: str, sample_spec: str) -> bool:
+    if part_no and part_no not in _norm_text(values.get("part_no")):
+        return False
+
+    if drawing_no and drawing_no not in _norm_text((values.get("report") or {}).get("rule_drawing")):
+        return False
+
+    if sample_spec and sample_spec not in _norm_text(values.get("sample_spec")):
+        return False
+
+    return True
+
+
 # ---------------------------
 # 4) Save / Load instance
 # ---------------------------
@@ -795,6 +863,131 @@ def get_instance(form_id: str):
         }
     )
 
+
+@bp.get("/instances/by-lab-no/<lab_no>")
+def get_instance_by_lab_no(lab_no: str):
+    ensure_tables()
+    cn = get_db_conn()
+    cur = cn.cursor()
+    try:
+        row = _find_instance_by_lab_no(cur, lab_no)
+    finally:
+        cur.close()
+        cn.close()
+
+    if not row:
+        return jsonify({"ok": False, "msg": "lab form not found"}), 404
+
+    values = json.loads(row[2]) if row[2] else {}
+    created_at = str(row[3]) if len(row) > 3 and row[3] is not None else None
+    updated_at = str(row[4]) if len(row) > 4 and row[4] is not None else None
+
+    return jsonify(
+        {
+            "ok": True,
+            "form": {
+                "form_id": row[0],
+                "template_id": row[1],
+                "values": values,
+                "created_at": created_at,
+                "updated_at": updated_at,
+            },
+        }
+    )
+
+
+@bp.get("/instances/search")
+def search_instances():
+    ensure_tables()
+
+    lab_no = _norm_text(request.args.get("lab_no"))
+    customer = _norm_text(request.args.get("customer"))
+    filled_date = str(request.args.get("filled_date") or request.args.get("date") or "").strip()
+    part_no = _norm_text(request.args.get("part_no"))
+    drawing_no = _norm_text(request.args.get("drawing_no"))
+    sample_spec = _norm_text(request.args.get("sample_spec"))
+    limit_raw = request.args.get("limit")
+
+    try:
+        limit = int(limit_raw or 50)
+    except Exception:
+        limit = 50
+    limit = max(1, min(limit, 200))
+
+    cn = get_db_conn()
+    cur = cn.cursor()
+    try:
+        has_updated = _has_col(cur, "dbo.myInstance", "updated_at")
+        if has_updated:
+            cur.execute(
+                """
+                SELECT form_id, template_id, values_json, created_at, updated_at
+                FROM dbo.myInstance
+                ORDER BY updated_at DESC, created_at DESC
+                """
+            )
+        else:
+            cur.execute(
+                """
+                SELECT form_id, template_id, values_json, created_at
+                FROM dbo.myInstance
+                ORDER BY created_at DESC
+                """
+            )
+
+        rows = cur.fetchall()
+    finally:
+        cur.close()
+        cn.close()
+
+    matches = []
+    for row in rows:
+        try:
+            values = json.loads(row[2] or "{}")
+        except Exception:
+            values = {}
+
+        row_lab_no = _norm_text(values.get("lab_no"))
+        row_customer = _norm_text(values.get("customer_name"))
+        row_filled_date = str(values.get("filled_date") or "").strip()
+
+        if lab_no and lab_no not in row_lab_no:
+            continue
+        if customer and customer not in row_customer:
+            continue
+        if filled_date and filled_date != row_filled_date:
+            continue
+        if not _search_instance_match(values, part_no, drawing_no, sample_spec):
+            continue
+
+        matches.append(
+            {
+                "form_id": row[0],
+                "template_id": row[1],
+                "lab_no": values.get("lab_no") or "",
+                "customer_name": values.get("customer_name") or "",
+                "contact_name": values.get("contact_name") or "",
+                "contact_tel": values.get("contact_tel") or "",
+                "contact_email": values.get("contact_email") or "",
+                "filled_date": values.get("filled_date") or "",
+                "part_no": values.get("part_no") or "",
+                "drawing_no": ((values.get("report") or {}).get("rule_drawing") or ""),
+                "sample_spec": values.get("sample_spec") or "",
+                "sample_desc": values.get("sample_desc") or "",
+                "material_no": values.get("material_no") or "",
+                "lot_no": values.get("lot_no") or "",
+                "production_qty": values.get("production_qty"),
+                "created_at": str(row[3]) if len(row) > 3 and row[3] is not None else None,
+                "updated_at": str(row[4]) if len(row) > 4 and row[4] is not None else None,
+                "values": values,
+            }
+        )
+
+        if len(matches) >= limit:
+            break
+
+    return jsonify({"ok": True, "rows": matches, "count": len(matches)})
+
 @bp.put("/instances/<form_id>")
 def update_instance(form_id: str):
     ensure_tables()
@@ -808,24 +1001,45 @@ def update_instance(form_id: str):
     cn = get_db_conn()
     cur = cn.cursor()
     try:
+        lab_no = (values.get("lab_no") or "").strip()
         if _has_col(cur, "dbo.myInstance", "updated_at"):
-            cur.execute(
-                """
-                UPDATE dbo.myInstance
-                SET template_id=?, values_json=?, updated_at=GETDATE()
-                WHERE form_id=?
-                """,
-                (template_id, json.dumps(values, ensure_ascii=False), form_id),
-            )
+            if _has_col(cur, "dbo.myInstance", "lab_no"):
+                cur.execute(
+                    """
+                    UPDATE dbo.myInstance
+                    SET template_id=?, values_json=?, lab_no=?, updated_at=GETDATE()
+                    WHERE form_id=?
+                    """,
+                    (template_id, json.dumps(values, ensure_ascii=False), lab_no, form_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE dbo.myInstance
+                    SET template_id=?, values_json=?, updated_at=GETDATE()
+                    WHERE form_id=?
+                    """,
+                    (template_id, json.dumps(values, ensure_ascii=False), form_id),
+                )
         else:
-            cur.execute(
-                """
-                UPDATE dbo.myInstance
-                SET template_id=?, values_json=?
-                WHERE form_id=?
-                """,
-                (template_id, json.dumps(values, ensure_ascii=False), form_id),
-            )
+            if _has_col(cur, "dbo.myInstance", "lab_no"):
+                cur.execute(
+                    """
+                    UPDATE dbo.myInstance
+                    SET template_id=?, values_json=?, lab_no=?
+                    WHERE form_id=?
+                    """,
+                    (template_id, json.dumps(values, ensure_ascii=False), lab_no, form_id),
+                )
+            else:
+                cur.execute(
+                    """
+                    UPDATE dbo.myInstance
+                    SET template_id=?, values_json=?
+                    WHERE form_id=?
+                    """,
+                    (template_id, json.dumps(values, ensure_ascii=False), form_id),
+                )
 
         if cur.rowcount <= 0:
             return jsonify({"ok": False, "msg": "form instance not found"}), 404
@@ -834,6 +1048,82 @@ def update_instance(form_id: str):
         cn.close()
 
     return jsonify({"ok": True, "form_id": form_id})
+
+
+@bp.delete("/instances/<form_id>")
+def delete_instance(form_id: str):
+    ensure_tables()
+    form_id = (form_id or "").strip()
+    if not form_id:
+        return jsonify({"ok": False, "msg": "form_id required"}), 400
+
+    cn = get_db_conn()
+    cur = cn.cursor()
+    try:
+        cur.execute("DELETE FROM dbo.myInstance WHERE form_id=?", (form_id,))
+        deleted = int(cur.rowcount or 0)
+        try:
+            cn.commit()
+        except Exception:
+            pass
+    except Exception as e:
+        try:
+            cn.rollback()
+        except Exception:
+            pass
+        current_app.logger.exception("delete_instance failed")
+        return jsonify({"ok": False, "msg": str(e)}), 500
+    finally:
+        cur.close()
+        cn.close()
+
+    if deleted <= 0:
+        return jsonify({"ok": False, "msg": "form instance not found"}), 404
+    return jsonify({"ok": True, "form_id": form_id})
+
+
+@bp.post("/instances/delete")
+def bulk_delete_instances():
+    ensure_tables()
+    data = request.get_json(silent=True) or {}
+    form_ids = data.get("form_ids") or []
+    if not isinstance(form_ids, list):
+        return jsonify({"ok": False, "msg": "form_ids must be a list"}), 400
+
+    cleaned = []
+    seen = set()
+    for item in form_ids:
+        form_id = str(item or "").strip()
+        if not form_id or form_id in seen:
+            continue
+        seen.add(form_id)
+        cleaned.append(form_id)
+
+    if not cleaned:
+        return jsonify({"ok": False, "msg": "form_ids required"}), 400
+
+    placeholders = ",".join(["?"] * len(cleaned))
+    cn = get_db_conn()
+    cur = cn.cursor()
+    try:
+        cur.execute(f"DELETE FROM dbo.myInstance WHERE form_id IN ({placeholders})", tuple(cleaned))
+        deleted = int(cur.rowcount or 0)
+        try:
+            cn.commit()
+        except Exception:
+            pass
+    except Exception as e:
+        try:
+            cn.rollback()
+        except Exception:
+            pass
+        current_app.logger.exception("bulk_delete_instances failed")
+        return jsonify({"ok": False, "msg": str(e)}), 500
+    finally:
+        cur.close()
+        cn.close()
+
+    return jsonify({"ok": True, "deleted": deleted, "form_ids": cleaned})
 
 # ---------------------------
 # 5) Export docx

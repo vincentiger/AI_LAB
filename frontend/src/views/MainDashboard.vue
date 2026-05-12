@@ -246,11 +246,22 @@ const currentUrl = ref('')
 
 const routeMap = {
   lab: '/lab',
+  lab_view: '/lab/view',
+  lab_quote_manage: '/lab/quote/manage',
   inspectvalues: '/lab/qet',
   lab_qet: '/lab/qet',
   qet1501view: '/lab/qet',
+  lab_qet_judge: '/lab/qet/judge',
+  lab_qet_manage: '/lab/qet/manage',
+  lab_qet_results: '/lab/qet/results',
   labmech: '/lab/mech',
   lab_mech: '/lab/mech',
+  lab_mech_judge: '/lab/mech/judge',
+  labmechjudge: '/lab/mech/judge',
+  lab_mech_results: '/lab/mech/results',
+  labmechresults: '/lab/mech/results',
+  lab_mech_manage: '/lab/mech/manage',
+  labmechmanage: '/lab/mech/manage',
 }
 
 const handleMenuClick = (targetName, title = null) => {

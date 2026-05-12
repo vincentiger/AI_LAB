@@ -54,6 +54,15 @@
           >
         </div>
 
+        <label class="flex items-center gap-2 text-sm text-slate-600 select-none">
+          <input
+            v-model="rememberMe"
+            type="checkbox"
+            class="h-4 w-4 rounded border-slate-300 text-lime-600 focus:ring-lime-500"
+          >
+          <span>記住帳密</span>
+        </label>
+
         <button
           type="submit"
           class="w-full btn-login mt-6"
@@ -75,12 +84,33 @@ import { rtLogin, startUserListWatch } from '@/utils/rt'
 const loginErrorMsg = ref('')
 const account = ref('')
 const password = ref('')
+const rememberMe = ref(false)
 const errorField = ref('')
 const isSubmitting = ref(false)
 
 const accountInput = ref(null)
 const passwordInput = ref(null)
 const router = useRouter()
+
+const LOGIN_COOKIE_ACCOUNT = 'ai_erp_login_account'
+const LOGIN_COOKIE_PASSWORD = 'ai_erp_login_password'
+const LOGIN_COOKIE_REMEMBER = 'ai_erp_login_remember'
+
+function setCookie(name, value, days = 30) {
+  const expires = new Date(Date.now() + days * 86400000).toUTCString()
+  document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`
+}
+
+function getCookie(name) {
+  const prefix = `${name}=`
+  const parts = document.cookie.split(';').map(v => v.trim())
+  const found = parts.find(v => v.startsWith(prefix))
+  return found ? decodeURIComponent(found.slice(prefix.length)) : ''
+}
+
+function deleteCookie(name) {
+  document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; SameSite=Lax`
+}
 
 async function handleLogin() {
   loginErrorMsg.value = ''
@@ -106,8 +136,21 @@ async function handleLogin() {
     // ✅ 正確：傳兩個參數
     const res = await rtLogin(acc, pwd) // res = {ok,sid,user,users,online_count}
 
+    if (rememberMe.value) {
+      setCookie(LOGIN_COOKIE_ACCOUNT, acc)
+      setCookie(LOGIN_COOKIE_PASSWORD, pwd)
+      setCookie(LOGIN_COOKIE_REMEMBER, '1')
+    } else {
+      deleteCookie(LOGIN_COOKIE_ACCOUNT)
+      deleteCookie(LOGIN_COOKIE_PASSWORD)
+      deleteCookie(LOGIN_COOKIE_REMEMBER)
+    }
+
     // ✅ 正確：localStorage 只存 res.user
-    localStorage.setItem('user', JSON.stringify(res.user || {}))
+    localStorage.setItem('user', JSON.stringify({
+      ...(res.user || {}),
+      _loginAt: Date.now(),
+    }))
 
     // ✅ 正確：傳入 getUserFn，讓 heartbeat 能拿到 user.account
     startUserListWatch(() => JSON.parse(localStorage.getItem('user') || '{}'))
@@ -123,7 +166,13 @@ async function handleLogin() {
   }
 }
 onMounted(() => {
-  accountInput.value?.focus()
+  rememberMe.value = getCookie(LOGIN_COOKIE_REMEMBER) === '1'
+  if (rememberMe.value) {
+    account.value = getCookie(LOGIN_COOKIE_ACCOUNT)
+    password.value = getCookie(LOGIN_COOKIE_PASSWORD)
+  }
+  if (account.value) passwordInput.value?.focus()
+  else accountInput.value?.focus()
 })
 </script>
 <style>

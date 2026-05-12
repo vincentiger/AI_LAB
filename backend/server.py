@@ -22,9 +22,11 @@ from logging.handlers import RotatingFileHandler
 import pyodbc
 import getpass
 
-from flask import Flask
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from flask_socketio import SocketIO, emit  # type: ignore
+from werkzeug.exceptions import HTTPException
+from utils.error_notify import build_payload, exception_payload, notify_webhook, webhook_enabled
 
 # ✅ HTTP routes (Blueprints) —— 一定要在這裡 import，否則 order_bp 會未定義
 from routes.order import order_bp
@@ -224,6 +226,57 @@ def create_app():
         logger.info("✅ registered routes.customer_view_api.bp")
     except Exception as e:
         logger.warning(f"⚠️ skip customer_view_api_bp: {e}")
+
+    @app.post("/api/client-error")
+    def client_error_report():
+        body = request.get_json(silent=True) or {}
+        payload = build_payload(
+            kind="client_error",
+            title=str(body.get("message") or "client error"),
+            data={
+                "url": str(body.get("url") or ""),
+                "source": str(body.get("source") or ""),
+                "line": body.get("line"),
+                "column": body.get("column"),
+                "stack": str(body.get("stack") or "")[:12000],
+                "user_agent": request.headers.get("User-Agent"),
+                "remote_addr": request.headers.get("X-Forwarded-For") or request.remote_addr,
+            },
+        )
+        logger.error("[client-error] %s", payload)
+        sent = False
+        detail = "webhook disabled"
+        try:
+            sent, detail = notify_webhook(payload)
+        except Exception as e:
+            logger.exception("client error webhook failed: %s", e)
+            detail = str(e)
+        return jsonify({"ok": True, "sent": sent, "detail": detail})
+
+    @app.errorhandler(Exception)
+    def handle_unexpected_error(exc):
+        if isinstance(exc, HTTPException):
+            return exc
+
+        logger.exception("Unhandled exception on %s %s", request.method, request.path)
+
+        if request.path != "/api/client-error":
+            try:
+                payload = exception_payload(
+                    exc,
+                    {
+                        "method": request.method,
+                        "path": request.path,
+                        "query": request.query_string.decode("utf-8", errors="ignore"),
+                        "remote_addr": request.headers.get("X-Forwarded-For") or request.remote_addr,
+                        "user_agent": request.headers.get("User-Agent"),
+                    },
+                )
+                notify_webhook(payload)
+            except Exception as notify_exc:
+                logger.exception("backend exception webhook failed: %s", notify_exc)
+
+        return jsonify({"ok": False, "msg": str(exc)}), 500
 
     # ---------------------------------------------------------
     # Debug routes

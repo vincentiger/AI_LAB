@@ -1,30 +1,41 @@
 @echo off
 setlocal
+
 cd /d "%~dp0"
+echo [INFO] Please run this batch file as Administrator if SQL connection fails.
 
-set "VENV=%CD%\.venv_local"
-if not exist "%VENV%\Scripts\python.exe" set "VENV=%CD%\.venv"
-if not exist "%VENV%\Scripts\python.exe" set "VENV=%CD%\backend\venv"
-if not exist "%VENV%\Scripts\python.exe" set "VENV=%CD%\venv"
-if not exist "%VENV%\Scripts\python.exe" (
-  echo [ERROR] .venv not found: %VENV%\Scripts\python.exe
+set "PY_EXE="
+call :PICK_PYTHON "%CD%\.venv_local\Scripts\python.exe"
+call :PICK_PYTHON "%CD%\.venv\Scripts\python.exe"
+call :PICK_PYTHON "%CD%\backend\venv\Scripts\python.exe"
+call :PICK_PYTHON "%CD%\venv\Scripts\python.exe"
+
+if not defined PY_EXE (
+  echo [ERROR] Python virtual environment not found or unusable.
+  echo Checked:
+  echo   %CD%\.venv_local\Scripts\python.exe
+  echo   %CD%\.venv\Scripts\python.exe
+  echo   %CD%\backend\venv\Scripts\python.exe
+  echo   %CD%\venv\Scripts\python.exe
   pause
   exit /b 1
 )
 
-"%VENV%\Scripts\python.exe" -V >nul 2>&1
-if errorlevel 1 (
-  echo [ERROR] Python executable exists but cannot start.
-  echo This virtual environment was likely copied from another machine.
-  echo Please recreate the venv locally first.
-  pause
-  exit /b 1
-)
+echo [OK] Using Python: %PY_EXE%
 
 set "PYTHONPATH=%CD%\backend"
 set "USE_SOCKETIO=0"
-"%VENV%\Scripts\python.exe" -m waitress --host=127.0.0.1 --port=8080 backend.server:app
+cd /d "%CD%\backend"
+"%PY_EXE%" -m waitress --host=127.0.0.1 --port=8080 server:app
 pause
 endlocal
+
+:PICK_PYTHON
+if defined PY_EXE goto :eof
+if not exist "%~1" goto :eof
+"%~1" -V >nul 2>&1
+if errorlevel 1 goto :eof
+set "PY_EXE=%~1"
+goto :eof
 
 

@@ -3,7 +3,13 @@
     <div class="max-w-6xl mx-auto">
 
       <div class="sticky top-0 z-40 bg-white/90 backdrop-blur border-b">
-        <div class="py-3 flex items-center justify-end gap-2">
+        <div class="py-3 flex flex-wrap items-center justify-end gap-2">
+          <el-button @click="openLinkedReport('lab_qet')" :loading="state.saving">
+            建立尺寸報告
+          </el-button>
+          <el-button @click="openLinkedReport('lab_mech')" :loading="state.saving">
+            建立機械報告
+          </el-button>
           <el-button :loading="state.exporting" @click="exportDocxReal">
             匯出DOCX
           </el-button>
@@ -290,11 +296,13 @@
 
 <script setup>
 import { reactive, onMounted, computed, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { apiFetch } from '@/utils/apiFetch'
 
 // URL Helper
 const BASE_URL = import.meta.env.BASE_URL || '/ai/'
+const router = useRouter()
 const api = (p) => {
   const cleanBase = BASE_URL.endsWith('/') ? BASE_URL : BASE_URL + '/'
   return `${cleanBase}api/${String(p || '').replace(/^\/+/, '')}`
@@ -477,6 +485,28 @@ async function onCustomerSelected(v) {
 }
 
 function clearCustomer() { state.selectedCustomerRefno = ''; }
+
+async function ensureLabOrderSaved() {
+  const ok = await saveDraftReal()
+  if (!ok) return false
+  if (!form.lab_no) {
+    ElMessage.warning('尚未取得委託編號')
+    return false
+  }
+  return true
+}
+
+async function openLinkedReport(routeName) {
+  const ok = await ensureLabOrderSaved()
+  if (!ok) return
+  router.push({
+    name: routeName,
+    query: {
+      lab_no: form.lab_no,
+      source_form_id: state.formId,
+    },
+  })
+}
 
 onMounted(() => { loadCustomers() })
 </script>

@@ -8,7 +8,7 @@
 
           <div class="lab-toolbar-actions">
             <el-button type="primary" plain @click="openTemplatePicker">新建報告</el-button>
-            <el-button @click="loadReport" :loading="state.loading">載入報告</el-button>
+            <el-button @click="loadReportWithOrder" :loading="state.loading">載入報告</el-button>
             <el-button @click="resetForm">重設</el-button>
             <el-button @click="showDuplicate = true">複製成新報告</el-button>
             <el-button @click="judgeAll">全部判定</el-button>
@@ -37,6 +37,32 @@
             </div>
           </template>
         </el-alert>
+
+        <el-card shadow="never" class="mb-4">
+          <template #header>
+            <div class="font-semibold">委託主檔</div>
+          </template>
+
+          <div class="grid grid-cols-1 md:grid-cols-[minmax(0,280px)_auto] gap-3 items-end">
+            <el-input v-model="state.header.entrust_no" placeholder="委託編號（lab_no）" />
+            <div class="flex gap-2">
+              <el-button @click="loadLabOrder" :loading="orderLoading">帶入委託資料</el-button>
+              <el-button plain @click="searchDialogVisible = true">搜尋委託單</el-button>
+              <el-button plain @click="clearLinkedOrder">清除帶入</el-button>
+            </div>
+          </div>
+
+          <div v-if="linkedOrder.lab_no" class="mt-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            <el-input :model-value="linkedOrder.customer_name" readonly placeholder="委託顧客" />
+            <el-input :model-value="linkedOrder.contact_name" readonly placeholder="聯絡人" />
+            <el-input :model-value="linkedOrder.contact_tel" readonly placeholder="聯絡電話" />
+            <el-input :model-value="linkedOrder.contact_email" readonly placeholder="E-mail" />
+            <el-input :model-value="linkedOrder.order_no" readonly placeholder="訂單號碼" />
+            <el-input :model-value="linkedOrder.sample_desc" readonly placeholder="測試件品名" />
+            <el-input :model-value="linkedOrder.sample_spec" readonly placeholder="測試件規格" />
+            <el-input :model-value="linkedOrder.material_no" readonly placeholder="材質編號" />
+          </div>
+        </el-card>
 
         <!-- 基本資料 -->
         <el-card shadow="never" class="mb-4">
@@ -88,6 +114,33 @@
               :rows="3"
               placeholder="備註"
             />
+          </div>
+
+          <div class="mt-4">
+            <div class="mb-2 font-medium">上傳圖片</div>
+            <el-upload
+              action="#"
+              list-type="picture-card"
+              :show-file-list="false"
+              :http-request="uploadMechImage"
+              accept="image/*"
+            >
+              <el-icon><Plus /></el-icon>
+            </el-upload>
+
+            <div v-if="state.header.mech_images?.length" class="lab-image-grid mt-3">
+              <div
+                v-for="img in state.header.mech_images"
+                :key="img.path || img.url"
+                class="lab-image-card"
+              >
+                <img :src="img.url" :alt="img.name || 'uploaded image'" class="lab-image-preview" />
+                <div class="lab-image-meta">
+                  <div class="lab-image-name">{{ img.name || '未命名圖片' }}</div>
+                  <el-button type="danger" link @click="removeMechImage(img)">移除</el-button>
+                </div>
+              </div>
+            </div>
           </div>
         </el-card>
 
@@ -686,13 +739,44 @@
         </div>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="searchDialogVisible" title="搜尋委託單" width="960px">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <el-input v-model="searchForm.part_no" placeholder="Part No." clearable />
+        <el-input v-model="searchForm.drawing_no" placeholder="圖號" clearable />
+        <el-input v-model="searchForm.sample_spec" placeholder="尺寸" clearable />
+      </div>
+
+      <div class="flex gap-2 my-4">
+        <el-button type="primary" @click="searchLabOrdersAction" :loading="searchLoading">搜尋</el-button>
+        <el-button plain @click="resetSearchForm">清除條件</el-button>
+      </div>
+
+      <el-table :data="searchResults" border height="360">
+        <el-table-column prop="lab_no" label="委託編號" min-width="160" />
+        <el-table-column prop="part_no" label="Part No." min-width="140" />
+        <el-table-column prop="drawing_no" label="圖號" min-width="140" />
+        <el-table-column prop="sample_spec" label="尺寸" min-width="160" />
+        <el-table-column prop="customer_name" label="客戶" min-width="180" />
+        <el-table-column prop="sample_desc" label="品名" min-width="180" />
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button type="primary" link @click="selectSearchedOrder(row)">帶入</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { reactive, ref, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import { Plus } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useLabMech } from '@/composables/useLabMech'
+import { uploadLabMechImage } from '@/utils/labMech'
+import { fetchLabOrderByLabNo, searchLabOrders } from '@/utils/labOrder'
 
 const {
   state,
@@ -710,11 +794,32 @@ const {
   loadTemplateDetail,
   createNewReportFromTemplate,
 } = useLabMech()
+const route = useRoute()
 
 const showGuide = ref(false)
 const showDuplicate = ref(false)
 const duplicateMode = ref('template')
 const showTemplatePicker = ref(false)
+const orderLoading = ref(false)
+const searchLoading = ref(false)
+const searchDialogVisible = ref(false)
+const searchResults = ref([])
+const searchForm = reactive({
+  part_no: '',
+  drawing_no: '',
+  sample_spec: '',
+})
+const linkedOrder = reactive({
+  lab_no: '',
+  customer_name: '',
+  contact_name: '',
+  contact_tel: '',
+  contact_email: '',
+  order_no: '',
+  sample_desc: '',
+  sample_spec: '',
+  material_no: '',
+})
 
 const sectionKeys = [
   'core_hardness',
@@ -820,6 +925,8 @@ function doDuplicate() {
   state.header.test_date = ''
   state.header.complete_date = ''
   state.header.remarks = ''
+  state.header.mech_images = []
+  clearLinkedOrder()
 
   for (const key of sectionKeys) {
     const section = state[key]
@@ -873,6 +980,141 @@ async function createReportBySelectedTemplate() {
     showTemplatePicker.value = false
   }
 }
+
+async function loadReportWithOrder() {
+  const r = await loadReport()
+  if (r?.ok && state.header.entrust_no) {
+    await loadLabOrder(state.header.entrust_no)
+  }
+}
+
+async function uploadMechImage(option) {
+  try {
+    const r = await uploadLabMechImage(option.file)
+    const next = Array.isArray(state.header.mech_images) ? [...state.header.mech_images] : []
+    next.push(r.image)
+    state.header.mech_images = next
+    ElMessage.success('圖片上傳成功')
+    option.onSuccess?.(r)
+  } catch (e) {
+    ElMessage.error(e.message || '圖片上傳失敗')
+    option.onError?.(e)
+  }
+}
+
+function removeMechImage(target) {
+  state.header.mech_images = (state.header.mech_images || []).filter(
+    (img) => (img.path || img.url) !== (target.path || target.url)
+  )
+}
+
+function applyLabOrderToHeader(values = {}) {
+  linkedOrder.lab_no = values.lab_no || ''
+  linkedOrder.customer_name = values.customer_name || ''
+  linkedOrder.contact_name = values.contact_name || ''
+  linkedOrder.contact_tel = values.contact_tel || ''
+  linkedOrder.contact_email = values.contact_email || ''
+  linkedOrder.order_no = values.order_no || ''
+  linkedOrder.sample_desc = values.sample_desc || ''
+  linkedOrder.sample_spec = values.sample_spec || ''
+  linkedOrder.material_no = values.material_no || ''
+
+  state.header.entrust_no = values.lab_no || state.header.entrust_no
+  state.header.product_name = values.sample_desc || state.header.product_name
+  state.header.spec_desc = values.sample_spec || state.header.spec_desc
+  state.header.lot_no = values.lot_no || state.header.lot_no
+  state.header.lot_qty = values.production_qty ?? state.header.lot_qty
+  state.header.material = values.material_no || state.header.material
+
+  if ((values?.report?.rule_type || '').includes('法規')) {
+    state.header.standard_type = 'regulation'
+  } else if (values?.report?.rule_has_drawing || values?.report?.rule_drawing) {
+    state.header.standard_type = 'drawing'
+  }
+
+  state.header.standard_desc =
+    values?.report?.rule_spec ||
+    values?.report?.rule_drawing ||
+    state.header.standard_desc
+}
+
+async function loadLabOrder(labNoArg = state.header.entrust_no) {
+  const labNo = String(labNoArg || '').trim()
+  if (!labNo) {
+    ElMessage.warning('請先輸入委託編號')
+    return
+  }
+
+  orderLoading.value = true
+  try {
+    const r = await fetchLabOrderByLabNo(labNo)
+    applyLabOrderToHeader(r.form?.values || {})
+    ElMessage.success(`已帶入委託單 ${labNo}`)
+  } catch (e) {
+    ElMessage.error(e.message || '帶入委託資料失敗')
+  } finally {
+    orderLoading.value = false
+  }
+}
+
+function resetSearchForm() {
+  searchForm.part_no = ''
+  searchForm.drawing_no = ''
+  searchForm.sample_spec = ''
+  searchResults.value = []
+}
+
+async function searchLabOrdersAction() {
+  const filters = {
+    part_no: searchForm.part_no,
+    drawing_no: searchForm.drawing_no,
+    sample_spec: searchForm.sample_spec,
+  }
+
+  if (!Object.values(filters).some(v => String(v || '').trim())) {
+    ElMessage.warning('請至少輸入 Part No.、圖號、尺寸 其中一項')
+    return
+  }
+
+  searchLoading.value = true
+  try {
+    const r = await searchLabOrders(filters)
+    searchResults.value = Array.isArray(r.rows) ? r.rows : []
+    if (!searchResults.value.length) {
+      ElMessage.warning('查無符合的委託單')
+    }
+  } catch (e) {
+    ElMessage.error(e.message || '搜尋委託單失敗')
+  } finally {
+    searchLoading.value = false
+  }
+}
+
+function selectSearchedOrder(row) {
+  applyLabOrderToHeader(row?.values || {})
+  searchDialogVisible.value = false
+  ElMessage.success(`已帶入委託單 ${row?.lab_no || ''}`)
+}
+
+function clearLinkedOrder() {
+  linkedOrder.lab_no = ''
+  linkedOrder.customer_name = ''
+  linkedOrder.contact_name = ''
+  linkedOrder.contact_tel = ''
+  linkedOrder.contact_email = ''
+  linkedOrder.order_no = ''
+  linkedOrder.sample_desc = ''
+  linkedOrder.sample_spec = ''
+  linkedOrder.material_no = ''
+}
+
+onMounted(async () => {
+  const labNo = route.query.lab_no
+  if (labNo) {
+    state.header.entrust_no = String(labNo)
+    await loadLabOrder(String(labNo))
+  }
+})
 </script>
 
 <style scoped>
@@ -966,5 +1208,43 @@ async function createReportBySelectedTemplate() {
 
 :deep(.el-input-number) {
   width: 100%;
+}
+
+.lab-image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.lab-image-card {
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 8px;
+  background: #fff;
+}
+
+.lab-image-preview {
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+  background: #f3f4f6;
+}
+
+.lab-image-meta {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lab-image-name {
+  font-size: 12px;
+  color: #4b5563;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

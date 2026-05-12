@@ -1,11 +1,10 @@
 @echo off
-chcp 65001 >nul
 setlocal EnableExtensions EnableDelayedExpansion
 
-title AI ERP Local Stack Controller
+title AI_LAB Laboratory Stack Controller
 
 REM ==========================================
-REM 1. 基本路徑配置
+REM 1. Path setup
 REM ==========================================
 set "ROOT_DIR=%~dp0"
 if "%ROOT_DIR:~-1%"=="\" set "ROOT_DIR=%ROOT_DIR:~0,-1%"
@@ -18,85 +17,88 @@ set "DEPLOY_DIR=%NGINX_DIR%\html\ai"
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%" >nul 2>&1
 if not exist "%DEPLOY_DIR%" mkdir "%DEPLOY_DIR%" >nul 2>&1
 
-:: 產生時間戳記
+REM Create timestamp
 for /f %%I in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "TS=%%I"
 set "BE_LOG=%LOG_DIR%\backend_%TS%.log"
 set "BE_ERR=%LOG_DIR%\error.log"
 
 echo ==========================================
-echo    AI ERP 系統管理員 (Localhost 模式)
+echo   AI_LAB Laboratory Module
 echo ==========================================
+echo [INFO] Root path: %ROOT_DIR%
+echo [INFO] This startup.bat only runs AI_LAB.
+echo [INFO] Run as Administrator if SQL access fails.
+echo.
 
 REM ==========================================
-REM 2. 清理既存服務
+REM 2. Cleanup existing services
 REM ==========================================
-echo [STEP 1] 正在清理服務環境...
+echo [STEP 1] Cleaning existing services...
 
-:: 清除 Nginx
+REM Stop nginx
 taskkill /f /im nginx.exe /t >nul 2>&1
 
-:: 清除 Port 佔用
+REM Free occupied ports
 call :FORCE_KILL_PORT 8080
 call :FORCE_KILL_PORT 81
 
-echo [OK] 環境清理完畢。
+echo [OK] Cleanup finished.
 echo.
 
 REM ==========================================
-REM 3. 前端編譯與本機部署
+REM 3. Frontend build and deploy
 REM ==========================================
-echo [STEP 2] 執行前端編譯 (npm run build)...
+echo [STEP 2] Building frontend (npm run build)...
 cd /d "%FRONTEND_DIR%"
 
-:: 強制刪除舊的 dist 確保乾淨
+REM Remove old dist folder first
 if exist "dist" rd /s /q "dist"
 
-:: 執行編譯
+REM Run frontend build
 call npm run build
 
-:: 💡 檢查 dist 是否真的產生了
+REM Check whether dist was generated
 if not exist "dist\index.html" (
-    echo [❌ ERROR] dist 資料夾或 index.html 未生成！編譯失敗。
-    echo 請手動執行 npm run build 檢查錯誤訊息。
-    pause
-    exit /b
+    echo [WARN] Frontend build did not produce dist\index.html.
+    if not exist "%DEPLOY_DIR%\index.html" (
+        echo [ERROR] No build output and no deployed static files found.
+        echo [ERROR] Please run npm run build manually and inspect the error.
+        pause
+        exit /b 1
+    )
+    echo [WARN] Using existing deployed static files: %DEPLOY_DIR%
+) else (
+    echo [OK] Frontend build finished. Deploying to nginx html folder...
+    robocopy "dist" "%DEPLOY_DIR%" /E /MIR /R:0 /W:0 >nul
 )
-
-echo [✅ OK] 編譯成功，準備部署至 Nginx 靜態目錄...
-robocopy "dist" "%DEPLOY_DIR%" /E /MIR /R:0 /W:0 >nul
 echo.
 
 REM ==========================================
-REM 4. 啟動服務 (Nginx & Backend)
+REM 4. Start services (nginx and backend)
 REM ==========================================
 
-echo [STEP 3] 啟動 Nginx...
+echo [STEP 3] Starting nginx...
 if exist "%NGINX_DIR%\nginx.exe" (
     cd /d "%NGINX_DIR%"
     start "" "%NGINX_DIR%\nginx.exe" -c "%NGINX_DIR%\conf\nginx.conf"
 )
 if not exist "%NGINX_DIR%\nginx.exe" (
-    echo [❌ ERROR] 找不到 nginx.exe: %NGINX_DIR%\nginx.exe
+    echo [ERROR] nginx.exe not found: %NGINX_DIR%\nginx.exe
     pause
     exit /b 1
 )
 
-:: 啟動 Python Backend
-echo [STEP 4] 啟動 Python Backend (Port 8080)...
-set "PY_EXE=%BACKEND_DIR%\venv\Scripts\python.exe"
-if not exist "%PY_EXE%" set "PY_EXE=%ROOT_DIR%\.venv_local\Scripts\python.exe"
-if not exist "%PY_EXE%" set "PY_EXE=%ROOT_DIR%\.venv\Scripts\python.exe"
-if not exist "%PY_EXE%" set "PY_EXE=%ROOT_DIR%\venv\Scripts\python.exe"
-if exist "%PY_EXE%" (
-    "%PY_EXE%" -V >nul 2>&1
-)
-if exist "%PY_EXE%" if not errorlevel 1 (
-    cd /d "%ROOT_DIR%"
-    start "Backend" cmd /c "set PYTHONPATH=%ROOT_DIR%\backend&& set USE_SOCKETIO=0&& cd /d %ROOT_DIR%&& \"%PY_EXE%\" -m waitress --host=127.0.0.1 --port=8080 backend.server:app 1>>\"%BE_LOG%\" 2>>\"%BE_ERR%\""
-)
-if not exist "%PY_EXE%" (
-    echo [❌ ERROR] 找不到 Python 虛擬環境。
-    echo 已檢查：
+REM Start Python backend
+echo [STEP 4] Starting Python backend (Port 8080)...
+set "PY_EXE="
+call :PICK_PYTHON "%BACKEND_DIR%\venv\Scripts\python.exe"
+call :PICK_PYTHON "%ROOT_DIR%\.venv_local\Scripts\python.exe"
+call :PICK_PYTHON "%ROOT_DIR%\.venv\Scripts\python.exe"
+call :PICK_PYTHON "%ROOT_DIR%\venv\Scripts\python.exe"
+
+if not defined PY_EXE (
+    echo [ERROR] Python virtual environment not found.
+    echo Checked:
     echo   %BACKEND_DIR%\venv\Scripts\python.exe
     echo   %ROOT_DIR%\.venv_local\Scripts\python.exe
     echo   %ROOT_DIR%\.venv\Scripts\python.exe
@@ -104,44 +106,48 @@ if not exist "%PY_EXE%" (
     pause
     exit /b 1
 )
-if exist "%PY_EXE%" if errorlevel 1 (
-    echo [❌ ERROR] 找不到 Python 虛擬環境。
-    echo 偵測到 Python 執行檔存在，但目前無法啟動。
-    echo 這通常表示 venv 是從別台電腦搬過來的，需要在本機重新建立。
-    echo 當前路徑：%PY_EXE%
-    pause
-    exit /b 1
-)
+
+echo [OK] Using Python: %PY_EXE%
+cd /d "%BACKEND_DIR%"
+start "Backend" cmd /c "set PYTHONPATH=%ROOT_DIR%\backend&& set USE_SOCKETIO=0&& cd /d %BACKEND_DIR%&& \"%PY_EXE%\" -m waitress --host=127.0.0.1 --port=8080 server:app 1>>\"%BE_LOG%\" 2>>\"%BE_ERR%\""
 
 REM ==========================================
-REM 5. 狀態檢查
+REM 5. Status check
 REM ==========================================
-echo [WAIT] 等待後端初始化 (3s)...
+echo [WAIT] Waiting 3 seconds for backend startup...
 timeout /t 3 >nul
 
 echo.
 echo ==========================================
-echo            系統運行狀態
+echo            Current Status
 echo ==========================================
 tasklist /fi "imagename eq nginx.exe" | findstr /i "nginx.exe" >nul
-if %errorlevel% equ 0 (echo  Nginx   : [RUNNING]) else (echo  Nginx   : [FAILED])
+if %errorlevel% equ 0 (echo  Nginx   : RUNNING) else (echo  Nginx   : FAILED)
 
 tasklist /fi "imagename eq python.exe" | findstr /i "python.exe" >nul
-if %errorlevel% equ 0 (echo  Backend : [RUNNING]) else (echo  Backend : [FAILED])
+if %errorlevel% equ 0 (echo  Backend : RUNNING) else (echo  Backend : FAILED)
 
 netstat -ano | findstr ":81" | findstr "LISTENING" >nul
-if %errorlevel% equ 0 (echo  Local UI : [READY]   -> http://127.0.0.1:81/ai/) else (echo  Local UI : [FAILED])
+if %errorlevel% equ 0 (echo  Local UI: READY   http://127.0.0.1:81/ai/) else (echo  Local UI: FAILED)
 
-echo  Static  : [DEPLOYED] -> %DEPLOY_DIR%
+echo  Static  : %DEPLOY_DIR%
 echo ==========================================
 
 cmd /k
 
 REM ==========================================
-REM 函數
+REM Functions
 REM ==========================================
 :FORCE_KILL_PORT
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":%~1" ^| findstr "LISTENING"') do (
     taskkill /f /pid %%a >nul 2>&1
 )
+goto :eof
+
+:PICK_PYTHON
+if defined PY_EXE goto :eof
+if not exist "%~1" goto :eof
+"%~1" -V >nul 2>&1
+if errorlevel 1 goto :eof
+set "PY_EXE=%~1"
 goto :eof

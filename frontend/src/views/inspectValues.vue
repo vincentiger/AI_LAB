@@ -22,6 +22,51 @@
     <!-- 表單主資料 -->
     <el-card shadow="never" class="mb-4 rounded-2xl">
       <template #header>
+        <div class="font-semibold">委託主檔</div>
+      </template>
+
+      <div class="grid grid-cols-1 md:grid-cols-[minmax(0,280px)_auto] gap-3 items-end">
+        <el-form-item label="委託編號（lab_no）">
+          <el-input v-model="state.header.entrust_no" placeholder="輸入 lab_no 後帶入" />
+        </el-form-item>
+
+        <div class="flex gap-2">
+          <el-button @click="loadLabOrder" :loading="state.orderLoading">帶入委託資料</el-button>
+          <el-button plain @click="state.searchDialogVisible = true">搜尋委託單</el-button>
+          <el-button plain @click="clearLinkedOrder">清除帶入</el-button>
+        </div>
+      </div>
+
+      <div v-if="state.linkedOrder.lab_no" class="mt-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+        <el-form-item label="委託顧客">
+          <el-input :model-value="state.linkedOrder.customer_name" readonly />
+        </el-form-item>
+        <el-form-item label="聯絡人">
+          <el-input :model-value="state.linkedOrder.contact_name" readonly />
+        </el-form-item>
+        <el-form-item label="聯絡電話">
+          <el-input :model-value="state.linkedOrder.contact_tel" readonly />
+        </el-form-item>
+        <el-form-item label="E-mail">
+          <el-input :model-value="state.linkedOrder.contact_email" readonly />
+        </el-form-item>
+        <el-form-item label="訂單號碼">
+          <el-input :model-value="state.linkedOrder.order_no" readonly />
+        </el-form-item>
+        <el-form-item label="測試件品名">
+          <el-input :model-value="state.linkedOrder.sample_desc" readonly />
+        </el-form-item>
+        <el-form-item label="測試件規格">
+          <el-input :model-value="state.linkedOrder.sample_spec" readonly />
+        </el-form-item>
+        <el-form-item label="材質編號">
+          <el-input :model-value="state.linkedOrder.material_no" readonly />
+        </el-form-item>
+      </div>
+    </el-card>
+
+    <el-card shadow="never" class="mb-4 rounded-2xl">
+      <template #header>
         <div class="font-semibold">基本資料</div>
       </template>
 
@@ -367,15 +412,51 @@
         </div>
       </div>
     </el-card>
+
+    <el-dialog v-model="state.searchDialogVisible" title="搜尋委託單" width="960px">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <el-form-item label="Part No.">
+          <el-input v-model="state.searchForm.part_no" clearable />
+        </el-form-item>
+        <el-form-item label="圖號">
+          <el-input v-model="state.searchForm.drawing_no" clearable />
+        </el-form-item>
+        <el-form-item label="尺寸">
+          <el-input v-model="state.searchForm.sample_spec" clearable />
+        </el-form-item>
+      </div>
+
+      <div class="flex gap-2 mb-4">
+        <el-button type="primary" @click="searchLabOrdersAction" :loading="state.searchLoading">搜尋</el-button>
+        <el-button plain @click="resetSearchForm">清除條件</el-button>
+      </div>
+
+      <el-table :data="state.searchResults" border height="360">
+        <el-table-column prop="lab_no" label="委託編號" min-width="160" />
+        <el-table-column prop="part_no" label="Part No." min-width="140" />
+        <el-table-column prop="drawing_no" label="圖號" min-width="140" />
+        <el-table-column prop="sample_spec" label="尺寸" min-width="160" />
+        <el-table-column prop="customer_name" label="客戶" min-width="180" />
+        <el-table-column prop="sample_desc" label="品名" min-width="180" />
+        <el-table-column label="操作" width="110" fixed="right">
+          <template #default="{ row }">
+            <el-button type="primary" link @click="selectSearchedOrder(row)">帶入</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, reactive } from 'vue'
+import { computed, reactive, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { fetchLabOrderByLabNo, searchLabOrders } from '@/utils/labOrder'
 
 const API_BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/')
 const api = (p) => `${window.location.origin}${API_BASE}${String(p).replace(/^\/+/, '')}`
+const route = useRoute()
 
 const todayStr = () => {
   const d = new Date()
@@ -407,9 +488,29 @@ const state = reactive({
   saving: false,
   exporting: false,
   loading: false,
+  orderLoading: false,
+  searchLoading: false,
+  searchDialogVisible: false,
   measureCount: 20,
   activeItemIndex: 0,
   pasteText: '',
+  searchForm: {
+    part_no: '',
+    drawing_no: '',
+    sample_spec: '',
+  },
+  searchResults: [],
+  linkedOrder: {
+    lab_no: '',
+    customer_name: '',
+    contact_name: '',
+    contact_tel: '',
+    contact_email: '',
+    order_no: '',
+    sample_desc: '',
+    sample_spec: '',
+    material_no: '',
+  },
   header: {
     form_no: '',
     entrust_no: '',
@@ -599,6 +700,101 @@ function buildPayload() {
   }
 }
 
+function applyLabOrderToHeader(values = {}) {
+  state.linkedOrder = {
+    lab_no: values.lab_no || '',
+    customer_name: values.customer_name || '',
+    contact_name: values.contact_name || '',
+    contact_tel: values.contact_tel || '',
+    contact_email: values.contact_email || '',
+    order_no: values.order_no || '',
+    sample_desc: values.sample_desc || '',
+    sample_spec: values.sample_spec || '',
+    material_no: values.material_no || '',
+  }
+
+  state.header.entrust_no = values.lab_no || state.header.entrust_no
+  state.header.product_name = values.sample_desc || state.header.product_name
+  state.header.specification = values.sample_spec || state.header.specification
+  state.header.lot_no = values.lot_no || state.header.lot_no
+  state.header.lot_qty = values.production_qty ?? state.header.lot_qty
+  state.header.material = values.material_no || state.header.material
+  state.header.drawing_no = values?.report?.rule_drawing || state.header.drawing_no
+  state.header.regulation = values?.report?.rule_spec || state.header.regulation
+}
+
+async function loadLabOrder(labNoArg = state.header.entrust_no) {
+  const labNo = String(labNoArg || '').trim()
+  if (!labNo) {
+    ElMessage.warning('請先輸入委託編號')
+    return
+  }
+
+  state.orderLoading = true
+  try {
+    const r = await fetchLabOrderByLabNo(labNo)
+    applyLabOrderToHeader(r.form?.values || {})
+    ElMessage.success(`已帶入委託單 ${labNo}`)
+  } catch (e) {
+    ElMessage.error(e.message || '帶入委託資料失敗')
+  } finally {
+    state.orderLoading = false
+  }
+}
+
+function resetSearchForm() {
+  state.searchForm.part_no = ''
+  state.searchForm.drawing_no = ''
+  state.searchForm.sample_spec = ''
+  state.searchResults = []
+}
+
+async function searchLabOrdersAction() {
+  const filters = {
+    part_no: state.searchForm.part_no,
+    drawing_no: state.searchForm.drawing_no,
+    sample_spec: state.searchForm.sample_spec,
+  }
+
+  if (!Object.values(filters).some(v => String(v || '').trim())) {
+    ElMessage.warning('請至少輸入 Part No.、圖號、尺寸 其中一項')
+    return
+  }
+
+  state.searchLoading = true
+  try {
+    const r = await searchLabOrders(filters)
+    state.searchResults = Array.isArray(r.rows) ? r.rows : []
+    if (!state.searchResults.length) {
+      ElMessage.warning('查無符合的委託單')
+    }
+  } catch (e) {
+    ElMessage.error(e.message || '搜尋委託單失敗')
+  } finally {
+    state.searchLoading = false
+  }
+}
+
+function selectSearchedOrder(row) {
+  applyLabOrderToHeader(row?.values || {})
+  state.searchDialogVisible = false
+  ElMessage.success(`已帶入委託單 ${row?.lab_no || ''}`)
+}
+
+function clearLinkedOrder() {
+  state.linkedOrder = {
+    lab_no: '',
+    customer_name: '',
+    contact_name: '',
+    contact_tel: '',
+    contact_email: '',
+    order_no: '',
+    sample_desc: '',
+    sample_spec: '',
+    material_no: '',
+  }
+}
+
 function hydrateFromResponse(data = {}) {
   const header = data.header || {}
   const items = Array.isArray(data.items) ? data.items : []
@@ -636,6 +832,7 @@ function newForm() {
   state.measureCount = 20
   state.activeItemIndex = 0
   state.pasteText = ''
+  clearLinkedOrder()
   Object.assign(state.header, {
     form_no: '',
     entrust_no: '',
@@ -709,6 +906,9 @@ async function loadForm(formId) {
     }
     state.formId = json.form_id || formId
     hydrateFromResponse(json.data || json)
+    if (state.header.entrust_no) {
+      await loadLabOrder(state.header.entrust_no)
+    }
   } catch (e) {
     ElMessage.error(e.message || '讀取失敗')
   } finally {
@@ -775,13 +975,17 @@ async function copyForm() {
 }
 
 // 若你有 router query 帶 form_id，可取消註解使用
-// import { onMounted } from 'vue'
-// import { useRoute } from 'vue-router'
-// const route = useRoute()
-// onMounted(() => {
-//   const id = route.query.form_id || route.params.id
-//   if (id) loadForm(id)
-// })
+onMounted(async () => {
+  const id = route.query.form_id || route.params.id
+  const labNo = route.query.lab_no
+
+  if (id) {
+    await loadForm(id)
+  } else if (labNo) {
+    state.header.entrust_no = String(labNo)
+    await loadLabOrder(String(labNo))
+  }
+})
 </script>
 
 <style scoped>

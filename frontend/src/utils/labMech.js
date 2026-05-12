@@ -87,6 +87,23 @@ export async function updateLabMechReport(reportId, payload) {
   })
 }
 
+export async function uploadLabMechImage(file) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const resp = await fetch(api('lab/mech/upload-image'), {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  })
+
+  const json = await safeJson(resp)
+  if (!resp.ok || !json?.ok) {
+    throw new Error(json?.msg || `HTTP ${resp.status}`)
+  }
+  return json
+}
+
 /* ===============================
    DOCX Export
 ================================ */
