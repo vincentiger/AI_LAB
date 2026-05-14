@@ -151,6 +151,14 @@ BEGIN
 END
 GO
 
+IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'ai_erp_api')
+    GRANT EXECUTE ON OBJECT::dbo.sp_lab_qet_next_no TO [ai_erp_api]
+GO
+
+IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'role_api_exec')
+    GRANT EXECUTE ON OBJECT::dbo.sp_lab_qet_next_no TO [role_api_exec]
+GO
+
 -- 機械性質 ------------------------------------
 -- 主表
 SET ANSI_NULLS ON

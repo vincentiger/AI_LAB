@@ -32,6 +32,71 @@ def get_db_conn():
     return current_app.config["GET_DB_CONN"]()
 
 
+def _next_qet_form_no(cur) -> str:
+    try:
+        cur.execute("""
+            DECLARE @x varchar(30);
+            EXEC dbo.sp_lab_qet_next_no @x OUTPUT;
+            SELECT @x;
+        """)
+        row = cur.fetchone()
+        form_no = str(row[0] or "").strip() if row else ""
+        if form_no:
+            return form_no
+    except Exception:
+        current_app.logger.warning("[lab_qet] sp_lab_qet_next_no unavailable; using fallback numbering", exc_info=True)
+
+    ymd = datetime.now().strftime("%Y%m%d")
+    prefix = f"QET{ymd}-"
+
+    try:
+        cur.execute("SELECT OBJECT_ID(N'dbo.lab_running_no', N'U')")
+        exists_row = cur.fetchone()
+        if exists_row and exists_row[0]:
+            cur.execute(
+                """
+                UPDATE dbo.lab_running_no
+                   SET current_no = current_no + 1
+                 WHERE code_key = ?
+                   AND ymd = ?
+                """,
+                ("QET", ymd),
+            )
+            if int(getattr(cur, "rowcount", 0) or 0) == 0:
+                cur.execute("DELETE FROM dbo.lab_running_no WHERE code_key = ?", ("QET",))
+                cur.execute(
+                    "INSERT INTO dbo.lab_running_no(code_key, ymd, current_no) VALUES (?, ?, ?)",
+                    ("QET", ymd, 1),
+                )
+                return f"{prefix}001"
+
+            cur.execute(
+                "SELECT current_no FROM dbo.lab_running_no WHERE code_key = ? AND ymd = ?",
+                ("QET", ymd),
+            )
+            row = cur.fetchone()
+            seq = int((row[0] if row else 1) or 1)
+            return f"{prefix}{seq:03d}"
+    except Exception:
+        current_app.logger.warning("[lab_qet] lab_running_no fallback unavailable; using max(form_no)", exc_info=True)
+
+    cur.execute(
+        """
+        SELECT MAX(form_no)
+        FROM dbo.lab_qet_form
+        WHERE form_no LIKE ?
+        """,
+        (prefix + "%",),
+    )
+    row = cur.fetchone()
+    max_no = str((row[0] if row else "") or "").strip()
+    seq = 0
+    match = re.search(r"-(\d+)$", max_no)
+    if match:
+        seq = int(match.group(1) or 0)
+    return f"{prefix}{seq + 1:03d}"
+
+
 def _json_safe_value(value):
     if isinstance(value, Decimal):
         return float(value)
@@ -856,13 +921,7 @@ def create_form():
     _ensure_judgment_columns(cur)
 
     # 取得流水號
-    cur.execute("""
-        DECLARE @x varchar(30);
-        EXEC dbo.sp_lab_qet_next_no @x OUTPUT;
-        SELECT @x;
-    """)
-    row = cur.fetchone()
-    form_no = row[0]
+    form_no = _next_qet_form_no(cur)
 
     form_id = str(uuid.uuid4())
 
@@ -1415,12 +1474,7 @@ def copy_form(form_id):
     cur = conn.cursor()
     try:
         _ensure_judgment_columns(cur)
-        cur.execute("""
-            DECLARE @x varchar(30);
-            EXEC dbo.sp_lab_qet_next_no @x OUTPUT;
-            SELECT @x;
-        """)
-        form_no = cur.fetchone()[0]
+        form_no = _next_qet_form_no(cur)
         new_form_id = str(uuid.uuid4())
 
         header["entrust_no"] = new_entrust_no
